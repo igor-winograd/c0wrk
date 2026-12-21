@@ -290,7 +290,7 @@ describe('PlanApprovalPanel — notes gating, assembled feedback, clearing', () 
       renderItem()
       seedNote('s1', 'what', 'Tighten this', 'a')
       openFeedbackEditor(container)
-      expect(container.textContent).toContain('1 comment from the viewer will be attached')
+      expect(container.textContent).toContain('Comments to send (1)')
       const send = sendBtn(container, 'Send Feedback')
       expect(send.disabled).toBe(false)
       act(() => { send.click() })
@@ -298,6 +298,33 @@ describe('PlanApprovalPanel — notes gating, assembled feedback, clearing', () 
         request_id: 'req-1',
         decision: 'request_changes',
         feedback: 'Plan review feedback: 1 note\n\nNotes:\n- s1 / What — quote: «a»\n  Tighten this',
+      })
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('shows the comments to send and includes only saved edits and retained comments', () => {
+    try {
+      renderItem()
+      seedNote('s1', 'what', 'Original comment', 'first quote')
+      seedNote('s1', 'how', 'Remove this comment', 'second quote')
+      openFeedbackEditor(container)
+      const cards = container.querySelectorAll<HTMLElement>('[data-plan-note]')
+      expect(cards[0]?.textContent).toContain('first quote')
+      expect(cards[1]?.textContent).toContain('second quote')
+      act(() => { cards[1]!.querySelector<HTMLButtonElement>('[title="Delete comment"]')!.click() })
+      act(() => { cards[0]!.querySelector<HTMLButtonElement>('[title="Edit comment"]')!.click() })
+      const send = sendBtn(container, 'Send Feedback')
+      expect(send.disabled).toBe(true)
+      setTextareaValue(cards[0]!.querySelector('textarea')!, 'Revised comment')
+      act(() => { cards[0]!.querySelector<HTMLButtonElement>('[type="submit"]')!.click() })
+      expect(send.disabled).toBe(false)
+      act(() => { send.click() })
+      expect(emitChecked).toHaveBeenCalledWith('plan_approval_response', {
+        request_id: 'req-1',
+        decision: 'request_changes',
+        feedback: 'Plan review feedback: 1 note\n\nNotes:\n- s1 / What — quote: «first quote»\n  Revised comment',
       })
     } finally {
       cleanup()

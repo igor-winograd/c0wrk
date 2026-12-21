@@ -17,6 +17,14 @@ export const PLAN_NOTE_FIELD_ORDER: Readonly<Record<PlanNoteField, number>> = {
   acceptance_criteria: 4,
 }
 
+export interface PlanNoteAnchor {
+  section: number
+  markdown: string
+  start: number
+  end: number
+  text: string
+}
+
 /** One reviewer note anchored to a plan step (or one of its fields). */
 export interface PlanNote {
   /** Store-generated id, unique among the notes of the current plan. */
@@ -30,6 +38,7 @@ export interface PlanNote {
    * normalization lives in the feedback builder, not here.
    */
   quote?: string
+  anchors?: PlanNoteAnchor[]
   /** The reviewer's note text. */
   text: string
   /** Insertion index — monotonic per review session; defines addition order. */
@@ -56,6 +65,7 @@ interface PlanNotesActions {
   setPlanPath: (planPath: string | null) => void
   /** Append a note; returns the stored note (with generated id + index). */
   addNote: (input: NewPlanNote) => PlanNote
+  updateNote: (path: string, id: string, text: string) => void
   /** Drop one note by id; a no-op for an unknown id. */
   removeNote: (id: string) => void
   /** Clear notes for the settled plan. See specs/domains/session-lifecycle.md. */
@@ -119,11 +129,19 @@ export const usePlanNotesStore = create<PlanNotesState & PlanNotesActions>()((se
       field: input.field,
       text: input.text,
       index,
+      ...(input.anchors ? { anchors: input.anchors } : {}),
       ...(input.quote !== undefined ? { quote: input.quote } : {}),
     }
     set((s) => ({ notes: [...s.notes, note], nextIndex: index + 1 }))
     return note
   },
+
+  updateNote: (path, id, text) =>
+    set((s) => {
+      const trimmed = text.trim()
+      if (s.planPath !== path || !trimmed || !s.notes.some((note) => note.id === id)) return s
+      return { notes: s.notes.map((note) => note.id === id ? { ...note, text: trimmed } : note) }
+    }),
 
   removeNote: (id) =>
     set((s) => {

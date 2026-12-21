@@ -34,7 +34,7 @@ export function normalizeQuote(quote: string): string {
  * `notesOrdered` expects. Parsing the same markdown the editor renders keeps
  * the assembler's step identity in lockstep with the notes' stepId anchors.
  */
-function stepOrderOf(plan: string): string[] {
+export function stepOrderOf(plan: string): string[] {
   return parsePlanMarkdown(plan).steps.map((step, index) => planStepKey(step, index))
 }
 

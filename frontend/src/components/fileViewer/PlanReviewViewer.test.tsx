@@ -122,3 +122,38 @@ it('lets the reviewer comment on an unstructured plan and keeps comments when re
   open('# Overview\n\nA plan without steps.')
   expect(host.textContent).toContain('Add milestones')
 })
+
+it('marks the selected occurrence, keeps the anchor on edit, and hides stale marks', () => {
+  const source = '# Step 1 (build): Build\n\n**Repeat** then **Repeat**.'
+  open(source)
+  select(host.querySelectorAll('strong')[1]!)
+  click('Comment')
+  type('Clarify the second occurrence')
+  click('Save comment')
+
+  const [saved] = usePlanNotesStore.getState().notes
+  const anchor = saved!.anchors![0]!
+  const rendered = host.querySelector('[data-plan-step]')!.textContent!
+  expect(anchor.start).toBe(rendered.lastIndexOf('Repeat'))
+  let mark = host.querySelector<HTMLButtonElement>('[data-plan-note-mark]')!
+  expect(mark).toBeTruthy()
+  act(() => mark.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
+  expect(host.querySelector('[data-plan-note]')?.classList).toContain('border-primary')
+  const card = host.querySelector<HTMLElement>('[data-plan-note]')!
+  const scrollIntoView = vi.fn()
+  card.scrollIntoView = scrollIntoView
+  act(() => mark.click())
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+  expect(document.activeElement).toBe(card)
+
+  click('Edit')
+  type('Updated comment')
+  act(() => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+  expect(usePlanNotesStore.getState().notes[0]).toMatchObject({ text: 'Updated comment', anchors: [anchor] })
+  mark = host.querySelector<HTMLButtonElement>('[data-plan-note-mark]')!
+  expect(mark).toBeTruthy()
+
+  open(source.replace('then', 'after'))
+  expect(host.querySelector('[data-plan-note-mark]')).toBeNull()
+  expect(host.textContent).toContain('Updated comment')
+})

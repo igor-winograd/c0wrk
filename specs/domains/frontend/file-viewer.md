@@ -18,7 +18,7 @@ The viewer pane's content surface: routing the active tab to the right renderer 
 - `frontend/src/components/fileViewer/OfficeFileViewer.tsx` — the @silurus/ooxml renderers for docx/xlsx/pptx (and odt/ods/odp via the add-on): lazy per-family imports, the load/destroy lifecycle, the typed error contract
 - `frontend/src/components/fileViewer/IWorkFileViewer.tsx` — the iWork embedded-preview extraction and its three terminal states
 - `frontend/src/components/fileViewer/CodeMirrorFileViewer.tsx` — the text/diff fallthrough renderer
-- `frontend/src/components/fileViewer/PlanReviewViewer.tsx` — Markdown plan reader with a contextual **Comment** action for selected text. **Edit plan** opens the field editor (`PlanEditor`), which saves edits with a 500 ms debounce and flushes on exit.
+- `frontend/src/components/fileViewer/PlanReviewViewer.tsx` — Markdown plan reader with a contextual **Comment** action, editable comment cards, and text marks that link back to the cards.
 - `backend/frontend_api_workspace.go` — `ReadImageAsDataURL`/`ReadDocumentAsDataURL`, the `imageMimeByExt`/`documentMimeByExt` maps, the shared `readRegularFile`/`readFileAsDataURL` helpers (no byte cap — the rendering engines own their limits)
 
 ## Behavior
@@ -141,7 +141,7 @@ All engines run locally in the webview — bytes never leave the app, no cloud c
 
 ## Invariants
 
-- The structured plan editor autosaves changed fields and preserves the published `Depends on:` lines. Adding review notes leaves the plan file untouched.
+- The plan viewer renders the published Markdown, including its `Depends on:` lines. Adding review notes leaves the plan file untouched.
 - The dispatch order is fixed: pseudo-path → loading → error → image → document → binary → plan → text, with image and document judged before the binary verdict.
 - Untrusted document bytes render only through third-party engine renderers — the pdf.js canvas/text/annotation layers and the silurus canvases; the app never builds DOM/HTML from document bytes (no `dangerouslySetInnerHTML`, `innerHTML`, `insertAdjacentHTML`, or `eval` on the document path).
 - Image and document bytes are fetched only on an explicit user open of that tab; neither `ReadImageAsDataURL` nor `ReadDocumentAsDataURL` ever fires during markdown auto-render — that path stays on the workspace-contained `ReadFileAsDataURL`.
