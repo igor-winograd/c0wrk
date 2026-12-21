@@ -36,6 +36,7 @@ afterEach(() => {
 async function renderField(props: {
   value: string
   onChange: (value: string) => void
+  onSelect?: (selection: string | null) => void
 }): Promise<HTMLElement> {
   const container = document.createElement('div')
   document.body.replaceChildren(container)
@@ -141,5 +142,73 @@ describe('MiniCodeMirrorField — font-driven theme reconfigure', () => {
         document.documentElement.style.removeProperty('--font-mono')
       })
     }
+  })
+})
+
+describe('MiniCodeMirrorField — selection reporting (onSelect)', () => {
+  it('reports the selected text, then null when the selection collapses', async () => {
+    const onSelect = vi.fn()
+    const container = await renderField({ value: 'hello world', onChange: vi.fn(), onSelect })
+    const view = viewOf(container)
+
+    act(() => {
+      view.dispatch({ selection: { anchor: 0, head: 5 } })
+    })
+    expect(onSelect).toHaveBeenLastCalledWith('hello')
+
+    // Collapse the selection back to a bare cursor — an empty selection
+    // must report null, not the last non-empty slice.
+    act(() => {
+      view.dispatch({ selection: { anchor: 5 } })
+    })
+    expect(onSelect).toHaveBeenLastCalledWith(null)
+  })
+
+  it('stays silent at mount and always calls the LATEST onSelect closure', async () => {
+    const mountTime = vi.fn()
+    const later = vi.fn()
+    const container = await renderField({ value: 'abc', onChange: vi.fn(), onSelect: mountTime })
+
+    // No mount-time report: the caller starts from "no selection" implicitly.
+    expect(mountTime).not.toHaveBeenCalled()
+
+    const view = viewOf(container)
+    act(() => {
+      view.dispatch({ selection: { anchor: 0, head: 2 } })
+    })
+    expect(mountTime).toHaveBeenCalledWith('ab')
+
+    // A parent that re-renders with a fresh onSelect closure (new draft
+    // state) must take over; the mount-time callback never fires again.
+    await act(async () => {
+      ;(activeRoot as Root).render(
+        <MiniCodeMirrorField value="abc" onChange={vi.fn()} onSelect={later} />,
+      )
+    })
+    act(() => {
+      view.dispatch({ selection: { anchor: 2, head: 3 } })
+    })
+    expect(later).toHaveBeenLastCalledWith('c')
+    expect(mountTime).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports the mapped selection after a doc-only change (no selectionSet)', async () => {
+    const onSelect = vi.fn()
+    const container = await renderField({ value: 'abcdef', onChange: vi.fn(), onSelect })
+    const view = viewOf(container)
+
+    act(() => {
+      view.dispatch({ selection: { anchor: 2, head: 4 } })
+    })
+    expect(onSelect).toHaveBeenLastCalledWith('cd')
+
+    // A doc-only transaction (no selection spec) must still fire the report —
+    // it rides docChanged, not selectionSet alone — and the slice reflects
+    // the selection mapped into the new document ('X' inserted at its start
+    // offset: 'abcdef' → 'abcXdef', selection 2..4 → 2..5 = 'cXd').
+    act(() => {
+      view.dispatch({ changes: { from: 3, insert: 'X' } })
+    })
+    expect(onSelect).toHaveBeenLastCalledWith('cXd')
   })
 })

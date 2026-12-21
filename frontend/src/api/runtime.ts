@@ -722,13 +722,12 @@ function handleWSFrame(raw: unknown): void {
   dispatchBatchedEvent(name, args)
 }
 
-/** Send a UI→backend event over the websocket as a `{name, args}` frame —
- *  the symmetric shape of the server→client envelope. */
-function webEmit(eventName: string, data?: unknown): void {
+/** Send a UI→backend event over the websocket as a `{name, args}` frame. */
+function webEmit(eventName: string, data?: unknown): boolean {
   const frame = JSON.stringify({ name: eventName, args: data !== undefined ? [data] : [] })
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(frame)
-    return
+    return true
   }
   // Not connected (bootstrapping or mid-reconnect): drop. The sidecar keeps
   // no inbound queue, so a buffered frame would arrive arbitrarily late;
@@ -737,6 +736,7 @@ function webEmit(eventName: string, data?: unknown): void {
     wsEmitDropWarned = true
     logger.warn(`[events] dropped "${eventName}" — websocket not connected`)
   }
+  return false
 }
 
 /** Subscribe to a backend event; returns an unsubscribe function. */
@@ -787,36 +787,28 @@ export function subscribe(eventName: string, callback: (...data: unknown[]) => v
   }
 }
 
-/** Emit a backend event (UI→backend direction).
- *
- *  A silent no-op when no serving transport exists ('none', or the probe is
- *  still 'pending' without a Wails runtime), mirroring the sibling
- *  best-effort helpers (`logError`, `setWindowTitle`): every caller fires
- *  this from unguarded paths (error toasts, feedback flashes), so a throw
- *  would only become an unhandled rejection. */
+/** Emit a backend event on a best-effort basis. */
 export function emit(eventName: string, data?: unknown): void {
-  if (transportMode === 'web') {
-    // UI-originated runtime_error stays LOCAL: the inbound whitelist is a
-    // backend→frontend-only authorization (the seven HITL responses) and
-    // drops this name at Debug, and the backend neither listens for it nor
-    // re-emits it — a wire frame would be silently discarded and the error
-    // toast would never fire in a browser tab. Dispatch into the local
-    // listener registry instead — the same replay approach the web
-    // notification click uses (emitLocalEvent) — so the desktop's Wails-bus
-    // round-trip semantics (page-local toast) hold in both transports.
-    if (eventName === 'runtime_error') {
-      emitLocalEvent(eventName, data)
-      return
+  emitChecked(eventName, data)
+}
+
+/** Report local transport acceptance so a dropped HITL response can be retried. */
+export function emitChecked(eventName: string, data?: unknown): boolean {
+  try {
+    if (transportMode === 'web') {
+      // The web inbound allowlist excludes runtime_error. Route it to the
+      // local toast listener, including while the socket is disconnected.
+      if (eventName === 'runtime_error') {
+        emitLocalEvent(eventName, data)
+        return true
+      }
+      return webEmit(eventName, data)
     }
-    webEmit(eventName, data)
-    return
-  }
-  if (typeof window === 'undefined' || !window.runtime) return
-  const rt = getRuntime()
-  if (data !== undefined) {
-    rt.EventsEmit(eventName, data)
-  } else {
-    rt.EventsEmit(eventName)
+    if (typeof window === 'undefined' || !window.runtime) return false
+    getRuntime().EventsEmit(eventName, ...(data === undefined ? [] : [data]))
+    return true
+  } catch {
+    return false
   }
 }
 

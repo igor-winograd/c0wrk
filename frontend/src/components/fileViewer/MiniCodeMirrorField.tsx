@@ -24,6 +24,13 @@ interface MiniCodeMirrorFieldProps {
    */
   lineWrapping?: boolean
   /**
+   * Reports the field's selected text on every selection change (and on doc
+   * changes, which move or collapse the selection). An empty selection
+   * reports null, so the caller can distinguish "text selected" from
+   * "nothing selected".
+   */
+  onSelect?: (selection: string | null) => void
+  /**
    * Tailwind classes merged over the container defaults via twMerge, so
    * callers can override the height bounds (e.g. `min-h-0 max-h-none flex-1`
    * to let the field fill a flex column).
@@ -31,10 +38,16 @@ interface MiniCodeMirrorFieldProps {
   className?: string
 }
 
+/** The editor's selected text, or null when the selection is empty. */
+function selectedText(state: EditorState): string | null {
+  const { from, to } = state.selection.main
+  return from === to ? null : state.sliceDoc(from, to)
+}
+
 /**
  * A small editable CodeMirror instance for individual plan fields.
  */
-export function MiniCodeMirrorField({ value, onChange, placeholder, ariaLabel, lineWrapping, className }: MiniCodeMirrorFieldProps) {
+export function MiniCodeMirrorField({ value, onChange, placeholder, ariaLabel, lineWrapping, onSelect, className }: MiniCodeMirrorFieldProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const themeCompartment = useRef(new Compartment())
@@ -56,6 +69,12 @@ export function MiniCodeMirrorField({ value, onChange, placeholder, ariaLabel, l
   // when the same field instance is reused across selections.
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
+
+  // Same freshness rule as onChange above: the view is created exactly once
+  // per mount, so the selection listener must call the LATEST onSelect, not
+  // the mount-time closure.
+  const onSelectRef = useRef(onSelect)
+  onSelectRef.current = onSelect
 
   // Creation-time snapshot of the doc/config props. The view must NOT be
   // recreated when they change (a value-driven re-run would rebuild the
@@ -89,6 +108,12 @@ export function MiniCodeMirrorField({ value, onChange, placeholder, ariaLabel, l
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             onChangeRef.current(update.state.doc.toString())
+          }
+          // Selection reporting: selectionSet covers user selections, and
+          // docChanged covers transactions that move or collapse the selection
+          // without explicitly setting it (e.g. typing at the cursor).
+          if (onSelectRef.current && (update.selectionSet || update.docChanged)) {
+            onSelectRef.current(selectedText(update.state))
           }
         }),
       ],

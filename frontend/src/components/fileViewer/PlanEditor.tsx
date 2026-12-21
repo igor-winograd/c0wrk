@@ -2,27 +2,48 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { MiniCodeMirrorField } from './MiniCodeMirrorField'
 import { parsePlanMarkdown, serializePlanMarkdown, type ParsedPlan, type ParsedStep } from '@/lib/planParser'
 import { writeFile } from '@/api/files'
+import { useFileViewerStore } from '@/stores/fileViewerStore'
 import { useSessionStore } from '@/stores/sessionStore'
 
-interface PlanEditorProps {
-  content: string
-  path: string
+const fields = {
+  what: 'What',
+  where: 'Where',
+  how: 'How',
+  acceptanceCriteria: 'Acceptance Criteria',
+}
+type PlanField = keyof typeof fields
+
+function PlanStepCard({ step, index, onFieldChange }: {
+  step: ParsedStep
+  index: number
+  onFieldChange: (index: number, field: PlanField, value: string) => void
+}) {
+  return (
+    <section className="rounded-lg border border-border p-4 space-y-3">
+      <h3 className="text-base font-medium">{step.title}</h3>
+      {(Object.keys(fields) as PlanField[]).map((field) => (
+        <div key={field}>
+          <div className="mb-1 text-xs text-muted-foreground">{fields[field]}</div>
+          <MiniCodeMirrorField
+            value={step[field]}
+            ariaLabel={`Step ${index + 1} ${fields[field]}`}
+            onChange={(value) => onFieldChange(index, field, value)}
+            lineWrapping
+          />
+        </div>
+      ))}
+    </section>
+  )
 }
 
-/**
- * PlanEditor renders the structured plan editing UI in the file viewer panel.
- * Step titles are read-only; What/Where/How/AC fields are editable via mini CodeMirror.
- * Auto-saves to disk with 500ms debounce. Re-reads file on window focus.
- */
-export function PlanEditor({ content, path }: PlanEditorProps) {
+export function PlanEditor({ content, path }: { content: string; path: string }) {
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const [parsed, setParsed] = useState<ParsedPlan>(() => parsePlanMarkdown(content))
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingPlanRef = useRef<ParsedPlan | null>(null)
   const lastSavedRef = useRef(content)
-  const parsedRef = useRef(parsed)
   const pathRef = useRef(path)
   const sessionIdRef = useRef(activeSessionId)
-  parsedRef.current = parsed
   pathRef.current = path
   sessionIdRef.current = activeSessionId
 
@@ -36,29 +57,41 @@ export function PlanEditor({ content, path }: PlanEditorProps) {
     const md = serializePlanMarkdown(plan)
     if (md !== lastSavedRef.current) {
       lastSavedRef.current = md
-      writeFile(sessionIdRef.current ?? '', pathRef.current, md).catch(() => { /* ignore save errors */ })
+      const planPath = pathRef.current
+      const viewer = useFileViewerStore.getState()
+      const before = viewer.files[planPath]
+      writeFile(sessionIdRef.current ?? '', planPath, md).then(() => {
+        if (before && useFileViewerStore.getState().files[planPath] === before && lastSavedRef.current === md) {
+          viewer.setFileContent(planPath, md)
+        }
+      }).catch(() => { /* ignore save errors */ })
     }
   }, []) // uses pathRef.current, stable across re-renders
 
   const scheduleSave = useCallback((plan: ParsedPlan) => {
     if (debounceRef.current) clearTimeout(debounceRef.current)
-    debounceRef.current = setTimeout(() => saveNow(plan), 500)
+    pendingPlanRef.current = plan
+    debounceRef.current = setTimeout(() => {
+      debounceRef.current = null
+      pendingPlanRef.current = null
+      saveNow(plan)
+    }, 500)
   }, [saveNow])
 
-  // Flush on unmount only (e.g. tab close, file switch). Clear debounce here
-  // instead of on every render so the 500ms timer can actually fire.
+  // Flush only actual field edits when the viewer closes or changes tabs.
   useEffect(() => {
     return () => {
-      if (debounceRef.current) {
+      if (debounceRef.current !== null) {
         clearTimeout(debounceRef.current)
         debounceRef.current = null
+        if (pendingPlanRef.current) saveNow(pendingPlanRef.current)
       }
-      saveNow(parsedRef.current)
     }
   }, [saveNow])
 
-  const handleFieldChange = useCallback((stepIndex: number, field: keyof ParsedStep, value: string) => {
+  const handleFieldChange = useCallback((stepIndex: number, field: PlanField, value: string) => {
     setParsed((prev) => {
+      if (prev.steps[stepIndex]?.[field] === value) return prev
       const newSteps = [...prev.steps]
       newSteps[stepIndex] = { ...newSteps[stepIndex]!, [field]: value }
       const updated = { steps: newSteps }
@@ -78,44 +111,7 @@ export function PlanEditor({ content, path }: PlanEditorProps) {
   return (
     <div className="flex-1 overflow-auto custom-scrollbar p-4 space-y-6">
       {parsed.steps.map((step, i) => (
-        <div key={i} className="border border-border rounded-lg p-4 space-y-3">
-          <h3 className="text-base font-medium text-highlight select-none">
-            Step {i + 1}: {step.title.replace(/^Step \d+: /, '')}
-          </h3>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">What</label>
-              <MiniCodeMirrorField
-                value={step.what}
-                onChange={(v) => handleFieldChange(i, 'what', v)}
-              />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">Where</label>
-              <MiniCodeMirrorField
-                value={step.where}
-                onChange={(v) => handleFieldChange(i, 'where', v)}
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="text-xs font-medium text-muted-foreground mb-1 block">How</label>
-            <MiniCodeMirrorField
-              value={step.how}
-              onChange={(v) => handleFieldChange(i, 'how', v)}
-            />
-          </div>
-
-          <div>
-            <label className="text-xs font-medium text-muted-foreground mb-1 block">Acceptance Criteria</label>
-            <MiniCodeMirrorField
-              value={step.acceptanceCriteria}
-              onChange={(v) => handleFieldChange(i, 'acceptanceCriteria', v)}
-            />
-          </div>
-        </div>
+        <PlanStepCard key={i} step={step} index={i} onFieldChange={handleFieldChange} />
       ))}
     </div>
   )
